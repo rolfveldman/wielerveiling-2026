@@ -1,0 +1,436 @@
+<!DOCTYPE html>
+<html lang="nl">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Wielerveiling 2026</title>
+<script src="https://unpkg.com/react@18/umd/react.production.min.js"></script>
+<script src="https://unpkg.com/react-dom@18/umd/react-dom.production.min.js"></script>
+<script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
+<style>
+  *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+  body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; background: #f5f5f3; color: #1a1a18; font-size: 16px; line-height: 1.5; }
+  :root {
+    --bg-primary: #ffffff;
+    --bg-secondary: #f1efe8;
+    --text-primary: #1a1a18;
+    --text-secondary: #5f5e5a;
+    --border: rgba(0,0,0,0.12);
+    --border-strong: rgba(0,0,0,0.22);
+    --radius-md: 8px;
+    --radius-lg: 12px;
+  }
+  button { font-family: inherit; cursor: pointer; }
+  select, input { font-family: inherit; background: var(--bg-primary); color: var(--text-primary); border: 0.5px solid var(--border-strong); border-radius: var(--radius-md); outline: none; }
+  select:focus, input:focus { border-color: #534AB7; box-shadow: 0 0 0 2px #534AB722; }
+  table { border-collapse: collapse; }
+  b { font-weight: 500; }
+  @media (prefers-color-scheme: dark) {
+    body { background: #1a1a18; color: #e8e6df; }
+    :root {
+      --bg-primary: #242422;
+      --bg-secondary: #2c2c2a;
+      --text-primary: #e8e6df;
+      --text-secondary: #888780;
+      --border: rgba(255,255,255,0.1);
+      --border-strong: rgba(255,255,255,0.18);
+    }
+    select, input { background: var(--bg-secondary); color: var(--text-primary); }
+  }
+</style>
+</head>
+<body>
+<div id="root"></div>
+<script type="text/babel">
+const { useState, useEffect } = React;
+
+const SHEET_ID = "1zgXEkGJDYSuH0gGtSJYQczbl86_oMuUhqwBtLuE2pb8";
+const MANAGERS = ["Maarten","Remco","Ivar","Geert","Abele","Vincent","Willem","Rolf"];
+const COLORS = {
+  Maarten:"#534AB7", Remco:"#1D9E75", Ivar:"#D85A30",
+  Geert:"#D4537E", Abele:"#378ADD", Vincent:"#BA7517",
+  Willem:"#639922", Rolf:"#888780"
+};
+
+async function fetchSheet(gid) {
+  const url = `https://docs.google.com/spreadsheets/d/${SHEET_ID}/export?format=csv&gid=${gid}`;
+  const res = await fetch(url);
+  const text = await res.text();
+  return parseCSV(text);
+}
+
+function parseCSV(text) {
+  return text.split("\n").map(line => {
+    const cols = []; let cur = "", inQ = false;
+    for (let i = 0; i < line.length; i++) {
+      const c = line[i];
+      if (c === '"') { inQ = !inQ; }
+      else if (c === ',' && !inQ) { cols.push(cur.trim()); cur = ""; }
+      else { cur += c; }
+    }
+    cols.push(cur.trim());
+    return cols;
+  });
+}
+
+function parseVeiling(rows) {
+  const riders = [];
+  for (let i = 1; i < rows.length; i++) {
+    const r = rows[i];
+    if (!r[1] || !r[1].trim()) continue;
+    const pts = parseFloat(r[5]);
+    const cost = parseFloat(r[2]);
+    const dnf = parseInt(r[6]) || 0;
+    riders.push({
+      name: r[1].trim(), cost: cost || 0,
+      manager: r[3]?.trim() || "", joker: r[4]?.trim() || "",
+      points: isNaN(pts) ? 0 : pts,
+      costPerPoint: (pts > 0 && cost > 0) ? cost / pts * 100000 : null,
+      dnf: isNaN(dnf) ? 0 : dnf,
+    });
+  }
+  return riders;
+}
+
+function parseUitslagen(rows) {
+  const races = []; let currentRace = null, currentStage = null;
+  for (let i = 1; i < rows.length; i++) {
+    const r = rows[i];
+    const col0 = r[0]?.trim(), col1 = r[1]?.trim(), col2 = r[2]?.trim();
+    if (!col0 && !col1 && !col2) continue;
+    const isNum = col0 && !isNaN(parseFloat(col0));
+    const isEind = col0?.toLowerCase() === "eind";
+    if (!isNum && !isEind && col0 && col1 === "" && col2 === "") {
+      currentRace = { name: col0, stages: [], finals: [], dnfs: [] };
+      races.push(currentRace); currentStage = null; continue;
+    }
+    if (!currentRace) continue;
+    if (isEind) {
+      currentStage = "final";
+      if (col1) currentRace.finals.push({ rider: col1, pts: parseFloat(col2) || 0 });
+      continue;
+    }
+    if (currentStage === "final") {
+      if (col1) currentRace.finals.push({ rider: col1, pts: parseFloat(col2) || 0 });
+      continue;
+    }
+    if (isNum && col0 && (col1 || col2)) {
+      currentStage = parseFloat(col0);
+      if (col1) currentRace.stages.push({ stage: currentStage, rider: col1, pts: parseFloat(col2) || 0 });
+      continue;
+    }
+    if (!col0 && col1 && currentStage !== "final") {
+      currentRace.stages.push({ stage: currentStage, rider: col1, pts: parseFloat(col2) || 0 });
+    }
+  }
+  return races;
+}
+
+const s = {
+  card: { background:"var(--bg-primary)", border:"0.5px solid var(--border)", borderRadius:12, padding:"14px 18px" },
+  th: { padding:"10px 14px", textAlign:"left", fontWeight:500, color:"var(--text-secondary)", background:"var(--bg-secondary)", fontSize:13 },
+  td: { padding:"9px 14px", fontSize:13 },
+  badge: (color) => ({ fontSize:11, background:color+"22", color, borderRadius:4, padding:"2px 7px", display:"inline-block" }),
+};
+
+function pill(manager, selected) {
+  const active = selected === manager;
+  return {
+    padding:"6px 14px", borderRadius:20, fontSize:13, cursor:"pointer",
+    background: active ? COLORS[manager] : "var(--bg-secondary)",
+    color: active ? "#fff" : "var(--text-primary)",
+    border: active ? "none" : "0.5px solid var(--border-strong)",
+    fontWeight: active ? 500 : 400,
+  };
+}
+
+function StandingsTab({ riders }) {
+  const stats = MANAGERS.map(m => {
+    const mine = riders.filter(r => r.manager === m);
+    const pts = mine.reduce((s,r) => s+r.points, 0);
+    const cost = mine.reduce((s,r) => s+r.cost, 0);
+    const dnfs = mine.reduce((s,r) => s+r.dnf, 0);
+    const cpp = pts > 0 ? cost/pts*100000 : null;
+    return { name:m, pts, cost, dnfs, cpp, count:mine.length };
+  }).sort((a,b) => b.pts - a.pts);
+  const max = stats[0]?.pts || 1;
+
+  return (
+    <div style={{display:"grid", gap:10}}>
+      {stats.map((m, idx) => (
+        <div key={m.name} style={s.card}>
+          <div style={{display:"flex", alignItems:"center", gap:12, marginBottom:8}}>
+            <span style={{fontSize:13, color:"var(--text-secondary)", minWidth:22, fontWeight:500}}>#{idx+1}</span>
+            <div style={{width:32, height:32, borderRadius:"50%", background:COLORS[m.name]+"22", display:"flex", alignItems:"center", justifyContent:"center", fontSize:13, fontWeight:500, color:COLORS[m.name]}}>{m.name[0]}</div>
+            <span style={{fontWeight:500, fontSize:16, flex:1}}>{m.name}</span>
+            <span style={{fontSize:22, fontWeight:500, color:COLORS[m.name]}}>{m.pts}</span>
+            <span style={{fontSize:13, color:"var(--text-secondary)"}}>pts</span>
+          </div>
+          <div style={{background:"var(--bg-secondary)", borderRadius:4, height:5, marginBottom:10, overflow:"hidden"}}>
+            <div style={{height:"100%", background:COLORS[m.name], width:`${(m.pts/max)*100}%`}} />
+          </div>
+          <div style={{display:"flex", gap:20, fontSize:12, color:"var(--text-secondary)", flexWrap:"wrap"}}>
+            <span>Budget: <b style={{color:"var(--text-primary)"}}>{m.cost.toFixed(1)}M</b></span>
+            <span>DNFs: <b style={{color: m.dnfs > 0 ? "#D85A30":"var(--text-primary)"}}>{m.dnfs}</b></span>
+            {m.cpp && <span>€/pt: <b style={{color:"var(--text-primary)"}}>{Math.round(m.cpp).toLocaleString()}</b></span>}
+            <span style={{marginLeft:"auto"}}>{m.count} renners</span>
+          </div>
+        </div>
+      ))}
+    </div>
+  );
+}
+
+function TeamsTab({ riders }) {
+  const [sel, setSel] = useState(MANAGERS[0]);
+  const mine = riders.filter(r => r.manager === sel).sort((a,b) => b.points - a.points);
+  const pts = mine.reduce((s,r) => s+r.points, 0);
+  const cost = mine.reduce((s,r) => s+r.cost, 0);
+  const dnfs = mine.reduce((s,r) => s+r.dnf, 0);
+  return (
+    <div>
+      <div style={{display:"flex", gap:6, flexWrap:"wrap", marginBottom:18}}>
+        {MANAGERS.map(m => <button key={m} style={pill(m, sel)} onClick={() => setSel(m)}>{m}</button>)}
+      </div>
+      <div style={{display:"grid", gridTemplateColumns:"repeat(3,1fr)", gap:10, marginBottom:18}}>
+        {[["Punten", pts, COLORS[sel]], ["Budget", cost.toFixed(1)+"M", "var(--text-secondary)"], ["DNFs", dnfs, dnfs>0?"#D85A30":"var(--text-secondary)"]].map(([label,val,color]) => (
+          <div key={label} style={{background:"var(--bg-secondary)", borderRadius:8, padding:"12px", textAlign:"center"}}>
+            <div style={{fontSize:12, color:"var(--text-secondary)", marginBottom:4}}>{label}</div>
+            <div style={{fontSize:22, fontWeight:500, color}}>{val}</div>
+          </div>
+        ))}
+      </div>
+      <div style={{border:"0.5px solid var(--border)", borderRadius:12, overflow:"hidden"}}>
+        <table style={{width:"100%"}}>
+          <thead>
+            <tr>
+              {["Renner","Kosten","Punten","€/pt","DNF"].map((h,i) => (
+                <th key={h} style={{...s.th, textAlign: i===0?"left":"right", width: i===0?"auto":i===4?"60px":"80px"}}>{h}</th>
+              ))}
+            </tr>
+          </thead>
+          <tbody>
+            {mine.map((r,i) => (
+              <tr key={r.name} style={{borderTop:"0.5px solid var(--border)", background: i%2===0?"transparent":"var(--bg-secondary)"}}>
+                <td style={s.td}>
+                  {r.joker && <span style={{fontSize:10, background:"#FAC77533", color:"#BA7517", borderRadius:4, padding:"1px 5px", marginRight:5}}>joker</span>}
+                  {r.name}
+                </td>
+                <td style={{...s.td, textAlign:"right", color:"var(--text-secondary)"}}>{r.cost.toFixed(1)}</td>
+                <td style={{...s.td, textAlign:"right", fontWeight: r.points>100?500:400, color: r.points>0?COLORS[sel]:"var(--text-secondary)"}}>{r.points}</td>
+                <td style={{...s.td, textAlign:"right", fontSize:12, color:"var(--text-secondary)"}}>{r.costPerPoint ? Math.round(r.costPerPoint).toLocaleString() : "—"}</td>
+                <td style={{...s.td, textAlign:"center"}}>{r.dnf > 0 ? <span style={s.badge("#D85A30")}>{r.dnf}</span> : <span style={{color:"var(--text-secondary)"}}>—</span>}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    </div>
+  );
+}
+
+function RacesTab({ races, riders }) {
+  const [sel, setSel] = useState(races[0]?.name || "");
+  const race = races.find(r => r.name === sel);
+
+  const riderMgr = {};
+  riders.forEach(r => { riderMgr[r.name.toLowerCase()] = r.manager; });
+  function getMgr(name) {
+    if (!name) return null;
+    const k = name.toLowerCase().trim();
+    if (riderMgr[k]) return riderMgr[k];
+    const key = Object.keys(riderMgr).find(rk => {
+      const parts = rk.split(" ");
+      return parts.some(p => k.includes(p) && p.length > 3);
+    });
+    return key ? riderMgr[key] : null;
+  }
+
+  const mgrPts = {};
+  if (race) {
+    [...(race.stages||[]), ...(race.finals||[])].forEach(e => {
+      if (!e.rider) return;
+      const m = getMgr(e.rider);
+      if (m) mgrPts[m] = (mgrPts[m]||0) + e.pts;
+    });
+  }
+
+  return (
+    <div>
+      <select value={sel} onChange={e => setSel(e.target.value)} style={{width:"100%", marginBottom:18, padding:"9px 12px", fontSize:14}}>
+        {races.map(r => <option key={r.name} value={r.name}>{r.name}</option>)}
+      </select>
+      {race && <>
+        {Object.keys(mgrPts).length > 0 && (
+          <div style={{marginBottom:18}}>
+            <div style={{fontSize:12, color:"var(--text-secondary)", marginBottom:8}}>Punten per manager</div>
+            <div style={{display:"flex", gap:6, flexWrap:"wrap"}}>
+              {Object.entries(mgrPts).sort((a,b)=>b[1]-a[1]).map(([m,p]) => (
+                <div key={m} style={{background:COLORS[m]+"18", borderRadius:8, padding:"6px 12px"}}>
+                  <span style={{color:COLORS[m], fontWeight:500, fontSize:13}}>{m}</span>
+                  <span style={{color:"var(--text-secondary)", fontSize:13, marginLeft:6}}>{Math.round(p)} pt</span>
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
+        {race.finals.length > 0 && (
+          <div style={{marginBottom:18}}>
+            <div style={{fontSize:13, fontWeight:500, marginBottom:8}}>Eindklassement</div>
+            <div style={{border:"0.5px solid var(--border)", borderRadius:12, overflow:"hidden"}}>
+              <table style={{width:"100%"}}>
+                <tbody>
+                  {race.finals.map((f,i) => {
+                    const m = getMgr(f.rider);
+                    return (
+                      <tr key={i} style={{borderTop: i>0?"0.5px solid var(--border)":"none", background:i%2===0?"transparent":"var(--bg-secondary)"}}>
+                        <td style={{...s.td, color:"var(--text-secondary)", width:32}}>{i+1}</td>
+                        <td style={s.td}>{f.rider}</td>
+                        <td style={s.td}>{m && <span style={s.badge(COLORS[m])}>{m}</span>}</td>
+                        <td style={{...s.td, textAlign:"right", fontWeight:500}}>{f.pts}</td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        )}
+        {race.stages.length > 0 && (
+          <div>
+            <div style={{fontSize:13, fontWeight:500, marginBottom:8}}>Etappes</div>
+            <div style={{border:"0.5px solid var(--border)", borderRadius:12, overflow:"hidden"}}>
+              <table style={{width:"100%"}}>
+                <tbody>
+                  {race.stages.map((st,i) => {
+                    const m = getMgr(st.rider);
+                    return (
+                      <tr key={i} style={{borderTop:i>0?"0.5px solid var(--border)":"none", background:i%2===0?"transparent":"var(--bg-secondary)"}}>
+                        <td style={{...s.td, color:"var(--text-secondary)", width:60}}>Et. {st.stage}</td>
+                        <td style={s.td}>{st.rider}</td>
+                        <td style={s.td}>{m && <span style={s.badge(COLORS[m])}>{m}</span>}</td>
+                        <td style={{...s.td, textAlign:"right", fontWeight:500}}>{st.pts}</td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        )}
+      </>}
+    </div>
+  );
+}
+
+function RidersTab({ riders }) {
+  const [sort, setSort] = useState("points");
+  const [search, setSearch] = useState("");
+  const filtered = riders
+    .filter(r => r.name.toLowerCase().includes(search.toLowerCase()) || r.manager.toLowerCase().includes(search.toLowerCase()))
+    .sort((a,b) => {
+      if (sort==="points") return b.points-a.points;
+      if (sort==="cost") return b.cost-a.cost;
+      if (sort==="cpp") { if (!a.costPerPoint) return 1; if (!b.costPerPoint) return -1; return a.costPerPoint-b.costPerPoint; }
+      if (sort==="dnf") return b.dnf-a.dnf;
+      return 0;
+    });
+  return (
+    <div>
+      <div style={{display:"flex", gap:10, marginBottom:14, flexWrap:"wrap"}}>
+        <input placeholder="Zoek renner of manager..." value={search} onChange={e=>setSearch(e.target.value)} style={{flex:1, minWidth:160, fontSize:13, padding:"8px 12px"}} />
+        <select value={sort} onChange={e=>setSort(e.target.value)} style={{fontSize:13, padding:"8px 12px"}}>
+          <option value="points">Punten</option>
+          <option value="cost">Kosten</option>
+          <option value="cpp">€/punt (laag→hoog)</option>
+          <option value="dnf">DNFs</option>
+        </select>
+      </div>
+      <div style={{border:"0.5px solid var(--border)", borderRadius:12, overflow:"auto"}}>
+        <table style={{width:"100%", tableLayout:"fixed"}}>
+          <thead>
+            <tr>
+              <th style={{...s.th, width:"36%"}}>Renner</th>
+              <th style={{...s.th, width:"16%"}}>Manager</th>
+              <th style={{...s.th, textAlign:"right", width:"12%"}}>Kosten</th>
+              <th style={{...s.th, textAlign:"right", width:"12%"}}>Punten</th>
+              <th style={{...s.th, textAlign:"right", width:"16%"}}>€/punt</th>
+              <th style={{...s.th, textAlign:"center", width:"8%"}}>DNF</th>
+            </tr>
+          </thead>
+          <tbody>
+            {filtered.map((r,i) => (
+              <tr key={r.name} style={{borderTop:"0.5px solid var(--border)", background:i%2===0?"transparent":"var(--bg-secondary)"}}>
+                <td style={{...s.td, overflow:"hidden", textOverflow:"ellipsis", whiteSpace:"nowrap"}}>{r.name}</td>
+                <td style={s.td}>{r.manager && <span style={s.badge(COLORS[r.manager]||"#888")}>{r.manager}</span>}</td>
+                <td style={{...s.td, textAlign:"right", color:"var(--text-secondary)"}}>{r.cost.toFixed(1)}</td>
+                <td style={{...s.td, textAlign:"right", fontWeight:r.points>100?500:400, color:r.points>0?"var(--text-primary)":"var(--text-secondary)"}}>{r.points}</td>
+                <td style={{...s.td, textAlign:"right", fontSize:12, color:"var(--text-secondary)"}}>{r.costPerPoint ? Math.round(r.costPerPoint).toLocaleString() : "—"}</td>
+                <td style={{...s.td, textAlign:"center"}}>{r.dnf>0 ? <span style={s.badge("#D85A30")}>{r.dnf}</span> : <span style={{color:"var(--text-secondary)"}}>—</span>}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    </div>
+  );
+}
+
+function App() {
+  const [tab, setTab] = useState("standings");
+  const [riders, setRiders] = useState([]);
+  const [races, setRaces] = useState([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState(null);
+  const [updated, setUpdated] = useState(null);
+
+  useEffect(() => {
+    Promise.all([fetchSheet("0"), fetchSheet("1807461862")])
+      .then(([v, u]) => {
+        setRiders(parseVeiling(v));
+        setRaces(parseUitslagen(u));
+        setUpdated(new Date().toLocaleTimeString());
+      })
+      .catch(() => setError("Kon spreadsheet niet laden. Is de sheet publiek toegankelijk?"))
+      .finally(() => setLoading(false));
+  }, []);
+
+  const tabs = [
+    {id:"standings", label:"Stand"},
+    {id:"teams", label:"Teams"},
+    {id:"races", label:"Races"},
+    {id:"riders", label:"Renners"},
+  ];
+
+  return (
+    <div style={{maxWidth:720, margin:"0 auto", padding:"0 16px 60px"}}>
+      <div style={{padding:"28px 0 18px"}}>
+        <h1 style={{fontSize:22, fontWeight:500, marginBottom:4}}>🚴 Wielerveiling 2026</h1>
+        {updated && <div style={{fontSize:12, color:"var(--text-secondary)"}}>Bijgewerkt om {updated}</div>}
+      </div>
+      <div style={{display:"flex", gap:0, marginBottom:24, borderBottom:"0.5px solid var(--border)"}}>
+        {tabs.map(t => (
+          <button key={t.id} onClick={() => setTab(t.id)} style={{
+            padding:"10px 18px", fontSize:14, background:"transparent", border:"none",
+            borderBottom: tab===t.id ? "2px solid var(--text-primary)" : "2px solid transparent",
+            color: tab===t.id ? "var(--text-primary)" : "var(--text-secondary)",
+            fontWeight: tab===t.id ? 500 : 400, marginBottom:-1, cursor:"pointer",
+          }}>{t.label}</button>
+        ))}
+      </div>
+      {loading && <div style={{textAlign:"center", padding:"60px 0", color:"var(--text-secondary)", fontSize:14}}>Gegevens laden...</div>}
+      {error && <div style={{background:"#FCEBEB", color:"#A32D2D", borderRadius:8, padding:"14px 18px", fontSize:14}}>{error}</div>}
+      {!loading && !error && <>
+        {tab==="standings" && <StandingsTab riders={riders} />}
+        {tab==="teams" && <TeamsTab riders={riders} />}
+        {tab==="races" && <RacesTab races={races} riders={riders} />}
+        {tab==="riders" && <RidersTab riders={riders} />}
+      </>}
+    </div>
+  );
+}
+
+ReactDOM.createRoot(document.getElementById("root")).render(<App />);
+</script>
+</body>
+</html>
